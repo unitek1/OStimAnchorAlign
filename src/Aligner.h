@@ -61,6 +61,7 @@ namespace OAA
 
 		// after an actor's animation update: bend the legs of actors we lowered
 		void OnActorAnimated(RE::Actor* a_actor);
+		void OnPostAnimation(RE::Actor* a_actor);
 
 		// hotkey pause: while paused every correction fades out and the skeleton is left untouched
 		bool TogglePause() { return _paused = !_paused; }
@@ -133,6 +134,8 @@ namespace OAA
 
 			// per-frame scratch
 			RE::NiAVObject* root = nullptr;
+			RE::NiPoint3 bodyOrigin{};
+			bool vrikBodyOrigin = false;
 			RE::NiAVObject* parent = nullptr;
 			RE::NiPoint3 prevWorld{};
 			RE::NiPoint3 heelWorld{};  // world-space heel lift in effect (NiOverride's + the part we restore)
@@ -242,11 +245,14 @@ namespace OAA
 		bool _neckLogged = false;
 		const std::vector<RE::NiPointer<RE::NiAVObject>>& HandTargets(ActorState& a_actor, const std::string& a_name);
 		bool _armLogged = false;
-		void SetIK(RE::FormID a_id, const RE::NiPoint3& a_offsetLocal, bool a_kneel);
+		void SetIK(RE::FormID a_id, const RE::NiPoint3& a_offsetLocal, bool a_kneel, bool a_postPose);
 		void ClearIK(RE::FormID a_id);
 
 		struct IKEntry
 		{
+			bool postPose = false, poseStored = false;
+			std::array<RE::NiPointer<RE::NiAVObject>, 6> bones;
+			std::array<RE::NiMatrix3, 6> orig{}, wrote{};
 			RE::NiPoint3 offsetLocal{};
 			bool kneel = false;    // IK mode used last time
 			bool applied = false;  // the anim hook bent the legs at least once for this request
@@ -256,6 +262,7 @@ namespace OAA
 			uint32_t persisted = 0;
 			uint32_t overwritten = 0;
 		};
+		static void ReleaseLegs(IKEntry& a_entry);
 		std::mutex _ikLock;
 		std::unordered_map<RE::FormID, IKEntry> _ik;
 		std::atomic<size_t> _ikCount{ 0 };

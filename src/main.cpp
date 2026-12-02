@@ -128,6 +128,22 @@ namespace
 		}
 	};
 
+	template <class T>
+	struct PostAnimationHook
+	{
+		static void thunk(RE::IPostAnimationChannelUpdateFunctor* a_this)
+		{
+			func(a_this);
+			if (auto* actor = skyrim_cast<RE::Actor*>(a_this)) OAA::Aligner::Get().OnPostAnimation(actor);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+		static void Install(REL::VariantID a_vtbl)
+		{
+			REL::Relocation<std::uintptr_t> vtbl{ a_vtbl };
+			func = vtbl.write_vfunc(0x1, thunk);
+		}
+	};
+
 	// toggles the pause hotkey (iPauseKey); the key is re-read from the INI on every press
 	class PauseKeySink : public RE::BSTEventSink<RE::InputEvent*>
 	{
@@ -214,6 +230,10 @@ namespace
 				OAA::UI::Register();
 				UpdateAnimationHook<RE::Character>::Install(RE::VTABLE_Character[0], "Character");
 				UpdateAnimationHook<RE::PlayerCharacter>::Install(RE::VTABLE_PlayerCharacter[0], "PlayerCharacter");
+				if (REL::Module::IsVR()) {
+					PostAnimationHook<RE::Character>::Install(RE::VTABLE_Character[9]);
+					PostAnimationHook<RE::PlayerCharacter>::Install(RE::VTABLE_PlayerCharacter[9]);
+				}
 			}
 			break;
 		case SKSE::MessagingInterface::kInputLoaded:

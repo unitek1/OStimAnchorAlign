@@ -1,5 +1,6 @@
 #include "Aligner.h"
 #include "Environment.h"
+#include "SexLabBridge.h"
 
 #include "LegIK.h"
 #include "PPABridge.h"
@@ -8,6 +9,39 @@ namespace OAA
 {
 	namespace
 	{
+		struct VrikReader
+		{
+			virtual unsigned int getBuildNumber() = 0;
+			virtual double getSettingDouble(const char*) = 0;
+		};
+
+		bool ReadBodyOrigin(RE::NiPoint3& a_origin)
+		{
+			static auto* api = []() -> VrikReader* {
+				struct Message { void* (*getAPI)(unsigned int) = nullptr; } message;
+				SKSE::GetMessagingInterface()->Dispatch(0xF2AFAEE6, &message, sizeof(Message*), "VRIK");
+				auto* reader = message.getAPI ? static_cast<VrikReader*>(message.getAPI(1)) : nullptr;
+				return reader && reader->getBuildNumber() >= 80123 ? reader : nullptr;
+			}();
+			if (!api || api->getSettingDouble("lockPosition") != 2.0) return false;
+			const RE::NiPoint3 origin{
+				static_cast<float>(api->getSettingDouble("lockPositionX")),
+				static_cast<float>(api->getSettingDouble("lockPositionY")),
+				static_cast<float>(api->getSettingDouble("lockPositionZ")) };
+			if (!LegIK::Finite(origin)) return false;
+			a_origin = origin;
+			return true;
+		}
+
+		bool SameRotation(const RE::NiMatrix3& a, const RE::NiMatrix3& b)
+		{
+			for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
+				if (!std::isfinite(a.entry[r][c]) || !std::isfinite(b.entry[r][c]) ||
+					std::fabs(a.entry[r][c] - b.entry[r][c]) > 1e-5f) return false;
+			}
+			return true;
+		}
+
 		const RE::BSFixedString kNpcNode{ "NPC" };
 		const RE::BSFixedString kNpcRootNode{ "NPC Root [Root]" };
 		const std::array<RE::BSFixedString, 4> kSupportBones{ RE::BSFixedString{ "NPC L Foot [Lft ]" }, RE::BSFixedString{ "NPC R Foot [Rft ]" },
@@ -682,7 +716,7 @@ namespace OAA
 
 		// world position the bone would have if its actor had reference height (and no offset of ours)
 		auto ref = [](const ActorState& s, const RE::NiPoint3& p) {
-			const auto rootP = s.root->world.translate;
+			const auto rootP = s.bodyOrigin;
 			return rootP + (p - s.currentWorld - rootP - s.heelWorld) / s.RefRatio();
 		};
 		// the player's head is the headset in VR. An actor classed as lying (which also covers sitting
@@ -713,7 +747,7 @@ namespace OAA
 				return false;  // sitting / riding: upright torso
 			}
 			// head above the floor, or the surface under the body when it was measured (bed, table)
-			float floor = a.root->world.translate.z;
+			float floor = a.bodyOrigin.z;
 			if (a.probed) {
 				for (size_t k = 4; k < a.surface.size(); ++k) {  // pelvis, chest
 					if (!std::isnan(a.surface[k])) {
@@ -975,14 +1009,16 @@ namespace OAA
 		a_actor.appliedLocal = {};
 	}
 
-	void Aligner::SetIK(RE::FormID a_id, const RE::NiPoint3& a_offsetLocal, bool a_kneel)
+	void Aligner::SetIK(RE::FormID a_id, const RE::NiPoint3& a_offsetLocal, bool a_kneel, bool a_postPose)
 	{
 		std::scoped_lock lock(_ikLock);
 		auto& e = _ik[a_id];
-		if (e.kneel != a_kneel) {
+		if (e.kneel != a_kneel || e.postPose != a_postPose) {
+			ReleaseLegs(e);
 			e.applied = false;
 			e.calf.reset();
 		}
+		e.postPose = a_postPose;
 		e.kneel = a_kneel;
 		e.offsetLocal = a_offsetLocal;
 		_ikCount = _ik.size();
@@ -994,7 +1030,10 @@ namespace OAA
 			return;
 		}
 		std::scoped_lock lock(_ikLock);
-		_ik.erase(a_id);
+		if (auto it = _ik.find(a_id); it != _ik.end()) {
+			ReleaseLegs(it->second);
+			_ik.erase(it);
+		}
 		_ikCount = _ik.size();
 	}
 
@@ -1002,6 +1041,54 @@ namespace OAA
 	{
 		_animCalls.fetch_add(1, std::memory_order_relaxed);
 		(void)a_actor;  // diagnostics only; the IK runs from the per-frame update
+	}
+
+	void Aligner::ReleaseLegs(IKEntry& e)
+	{
+		if (!e.poseStored) return;
+		for (size_t i = 0; i < e.bones.size(); ++i) {
+			if (e.bones[i] && SameRotation(e.bones[i]->local.rotate, e.wrote[i]))
+				e.bones[i]->local.rotate = e.orig[i];
+		}
+		for (size_t leg = 0; leg < 2; ++leg) {
+			for (size_t joint = 0; joint < 3; ++joint) {
+				if (auto& bone = e.bones[leg * 3 + joint]; bone && bone->parent) {
+					RE::NiUpdateData ud{};
+					bone->Update(ud);
+					break;
+				}
+			}
+		}
+		e.poseStored = false;
+	}
+
+	void Aligner::OnPostAnimation(RE::Actor* a_actor)
+	{
+		if (!a_actor || _ikCount.load(std::memory_order_relaxed) == 0) return;
+		static thread_local bool inside = false;
+		if (inside) return;
+		struct Guard { bool& flag; Guard(bool& f) : flag(f) { flag = true; } ~Guard() { flag = false; } } guard(inside);
+		std::scoped_lock lock(_ikLock);
+		auto it = _ik.find(a_actor->GetFormID());
+		if (it == _ik.end() || !it->second.postPose) return;
+		auto& e = it->second;
+		ReleaseLegs(e);
+		const auto root = a_actor->Get3D(false);
+		if (!root || IsPaused()) return;
+		static const std::array<RE::BSFixedString, 6> names{
+			"NPC L Thigh [LThg]", "NPC L Calf [LClf]", "NPC L Foot [Lft ]",
+			"NPC R Thigh [RThg]", "NPC R Calf [RClf]", "NPC R Foot [Rft ]" };
+		for (size_t i = 0; i < names.size(); ++i) {
+			e.bones[i].reset(root->GetObjectByName(names[i]));
+			if (e.bones[i]) e.orig[i] = e.bones[i]->local.rotate;
+		}
+		if (auto* npc = root->GetObjectByName(kNpcNode)) { RE::NiUpdateData ud{}; npc->Update(ud); }
+		const auto result = LegIK::Apply(root, e.offsetLocal, e.kneel ? LegIK::Mode::kKneel : LegIK::Mode::kStand);
+		e.applied = e.poseStored = result.applied;
+		e.footError = result.footError;
+		e.calf.reset(result.calf);
+		e.calfLocal = result.calfLocal;
+		for (size_t i = 0; i < names.size(); ++i) if (e.bones[i]) e.wrote[i] = e.bones[i]->local.rotate;
 	}
 
 	void Aligner::UpdateArms(ThreadState& a_state, float a_delta)
@@ -1087,7 +1174,7 @@ namespace OAA
 
 		// world position the bone would have if its actor had reference height (and no offset of ours)
 		auto ref = [](const ActorState& s, const RE::NiPoint3& p) {
-			const auto rootP = s.root->world.translate;
+			const auto rootP = s.bodyOrigin;
 			return rootP + (p - s.currentWorld - rootP - s.heelWorld) / s.RefRatio();
 		};
 
@@ -1439,6 +1526,7 @@ namespace OAA
 		const auto& cfg = a_state.settings;
 		const bool on = cfg.enabled && !IsPaused();
 		const auto n = a_state.actors.size();
+		const bool vrPPlus = REL::Module::IsVR() && SexLab::IsPPlus() && a_state.threadID >= SexLab::kThreadBase;
 		if (n == 0) {
 			a_state.failReason = "no actors";
 			return false;
@@ -1452,7 +1540,9 @@ namespace OAA
 		float topBase = -std::numeric_limits<float>::max();
 		for (const auto& a : a_state.actors) {
 			if (const auto ref = a.handle.get(); ref && a.grounded) {
-				topBase = std::max(topBase, ref->GetPositionZ());
+				RE::NiPoint3 body{};
+				const auto z = vrPPlus && ref->IsPlayerRef() && ReadBodyOrigin(body) ? body.z : ref->GetPositionZ();
+				topBase = std::max(topBase, z);
 			}
 		}
 
@@ -1494,6 +1584,10 @@ namespace OAA
 			a.parent = npc->parent;
 			a.isPlayer = actor->IsPlayerRef();
 			a.formID = actor->GetFormID();
+			a.bodyOrigin = root->world.translate;
+			const bool bodyOrigin = vrPPlus && a.isPlayer && ReadBodyOrigin(a.bodyOrigin);
+			if (bodyOrigin != a.vrikBodyOrigin) a.groundedLatch = a.lyingLatch = a.kneelingLatch = false;
+			a.vrikBodyOrigin = bodyOrigin;
 			const auto npcRoot = root->GetObjectByName(kNpcRootNode);
 			a.height = npcRoot ? npcRoot->world.scale : npc->world.scale;
 			if (!std::isfinite(a.height) || a.height <= 0.01f) {
@@ -1564,7 +1658,7 @@ namespace OAA
 					plantedKnees = planted && it->second.kneel;
 				}
 			}
-			const float baseZ = root->world.translate.z;
+			const float baseZ = a.bodyOrigin.z;
 			// surface probe: the floor under a bone is the higher of the scene's base (OStim puts it
 			// on the bed / table top) and the collision found below the bone (chair seats, which
 			// OStim leaves at floor level, beds and tables of other sizes than the markers expect)
@@ -1620,12 +1714,12 @@ namespace OAA
 			// the scene stands on a slope or a step. Feet the animation has on the floor are then
 			// raised onto it by the leg IK (knees bend) instead of sinking in.
 			a.footRaiseTarget = 0.0f;
-			a.lowered = topBase > -1e30f ? std::max(0.0f, topBase - actor->GetPositionZ()) : 0.0f;
+			a.lowered = topBase > -1e30f ? std::max(0.0f, topBase - (a.vrikBodyOrigin ? a.bodyOrigin.z : actor->GetPositionZ())) : 0.0f;
 			if (a.lowered < 1.0f) {
 				a.lowered = 0.0f;
 				a.footFloor.fill(std::numeric_limits<float>::quiet_NaN());
 			} else if (on && cfg.legIK && cfg.keepFeetOnFloor) {
-				const auto rootPos = root->world.translate;
+				const auto rootPos = a.bodyOrigin;
 				if (--a.footProbeTimer <= 0 || (rootPos - a.footProbePos).Length() > 0.5f) {
 					a.footProbeTimer = 30;
 					a.footProbePos = rootPos;
@@ -1846,7 +1940,7 @@ namespace OAA
 				}
 				const float h = scaled ? s.RefRatio() : 1.0f;
 				// prevWorld removed everything we wrote; the heel we restore is part of the pose again
-				const auto rel = bone->world.translate - s.prevWorld - s.root->world.translate + s.restoreWorld;
+				const auto rel = bone->world.translate - s.prevWorld - s.bodyOrigin + s.restoreWorld;
 				return rel - (rel - s.heelWorld) / h;
 			};
 			rels.push_back({ c.a, c.b, c.weight, -(err(A, boneA) - err(B, boneB)) });
@@ -1854,13 +1948,13 @@ namespace OAA
 			if (c.group >= 0) {
 				auto refPos = [&](const ActorState& s, RE::NiAVObject* bone) {
 					const float h = std::fabs(s.RefRatio() - 1.0f) >= cfg.minHeightDiff ? s.RefRatio() : 1.0f;
-					const auto rel = bone->world.translate - s.prevWorld - s.root->world.translate + s.restoreWorld;
+					const auto rel = bone->world.translate - s.prevWorld - s.bodyOrigin + s.restoreWorld;
 					return (rel - s.heelWorld) / h;
 				};
 				// PPA has this penis in another hole: listed so it's dropped, but never near enough
 				const bool vetoed = cfg.ppaFollow && !PPAAllows(c, A, B);
-				const auto ra = refPos(A, boneA) + A.root->world.translate;
-				const auto rb = refPos(B, boneB) + B.root->world.translate;
+				const auto ra = refPos(A, boneA) + A.bodyOrigin;
+				const auto rb = refPos(B, boneB) + B.bodyOrigin;
 				cands.push_back({ rels.size() - 1, ci, vetoed ? std::numeric_limits<float>::max() : (ra - rb).Length() });
 			}
 		}
@@ -2188,11 +2282,12 @@ namespace OAA
 			if (cfg.verbose && std::fabs(raise - a.footRaiseLogged) > 1.0f) {
 				a.footRaiseLogged = raise;
 				logger::info("thread {} actor {:08X}: feet raised {:.1f} onto the floor (floor under feet {:.1f}/{:.1f} above the actor's base, base {:.1f} below the highest partner's)",
-					a_state.threadID, a.formID, raise, a.footFloor[0] - a.root->world.translate.z, a.footFloor[1] - a.root->world.translate.z, a.lowered);
+					a_state.threadID, a.formID, raise, a.footFloor[0] - a.bodyOrigin.z, a.footFloor[1] - a.bodyOrigin.z, a.lowered);
 			}
 			if (on && cfg.legIK && a.grounded && (kneelIK || standIK)) {
 				a.footRaiseApplied = kneelIK ? 0.0f : raise;
-				SetIK(a.formID, ikLocal, kneelIK);
+				SetIK(a.formID, ikLocal, kneelIK, vrPPlus);
+				if (vrPPlus) continue;
 				// apply right here too: this runs after the animation pose was written and before
 				// rendering (the NPC translation written here is visible), so bending now shows up
 				// if the animation didn't re-pose the legs since last frame (paused anim), our bend is
@@ -2274,7 +2369,7 @@ namespace OAA
 						continue;
 					}
 					ps += std::format(" [{}]", i);
-					const float base = a.root->world.translate.z;
+					const float base = a.bodyOrigin.z;
 					for (size_t k = 0; k < a.surface.size(); ++k) {
 						ps += std::isnan(a.surface[k]) ? std::format(" {}=-", kNames[k]) : std::format(" {}={:+.1f}({})", kNames[k], a.surface[k] - base, a.surfaceRef[k]);
 					}
