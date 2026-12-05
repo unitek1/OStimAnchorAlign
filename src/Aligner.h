@@ -210,6 +210,7 @@ namespace OAA
 
 		struct ThreadState
 		{
+            std::chrono::steady_clock::time_point diagLogAt{};
 			int32_t threadID = -1;
 			std::string nodeID;
 			Settings settings;
@@ -269,6 +270,8 @@ namespace OAA
 			float footError = 0.0f;
 			uint32_t persisted = 0;
 			uint32_t overwritten = 0;
+            uint64_t diagAnimationSamples=0,diagAnimationChanged=0;
+            std::chrono::steady_clock::time_point diagAnimationLog{};
 		};
 		std::mutex _ikLock;
 		std::unordered_map<RE::FormID, IKEntry> _ik;

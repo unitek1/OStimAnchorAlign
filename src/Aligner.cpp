@@ -9,6 +9,31 @@ namespace OAA
 {
 	namespace
 	{
+        // Read-only view of the documented VRIK v1 settings API; never feeds the solver.
+        struct DiagnosticVrik {
+            virtual unsigned int getBuildNumber() = 0;
+            virtual double getSettingDouble(const char*) = 0;
+        };
+        bool DiagnosticBodyOrigin(RE::NiPoint3& out,double& lockMode) {
+            if(!REL::Module::IsVR()) return false;
+            static auto* api=[]() -> DiagnosticVrik* {
+                struct Message { void* (*getAPI)(unsigned int)=nullptr; } message;
+                auto* messaging=SKSE::GetMessagingInterface();
+                if(!messaging) return nullptr;
+                messaging->Dispatch(0xF2AFAEE6,&message,sizeof(Message*),"VRIK");
+                auto* reader=message.getAPI?static_cast<DiagnosticVrik*>(message.getAPI(1)):nullptr;
+                return reader && reader->getBuildNumber()>=80123?reader:nullptr;
+            }();
+            if(!api) return false;
+            lockMode=api->getSettingDouble("lockPosition");
+            out={static_cast<float>(api->getSettingDouble("lockPositionX")),static_cast<float>(api->getSettingDouble("lockPositionY")),static_cast<float>(api->getSettingDouble("lockPositionZ"))};
+            return lockMode==2.0 && LegIK::Finite(out);
+        }
+        float DiagnosticRotationError(const RE::NiMatrix3& a,const RE::NiMatrix3& b) {
+            float e=0.f;
+            for(int i=0;i<3;++i)for(int j=0;j<3;++j)e=std::max(e,std::fabs(a.entry[i][j]-b.entry[i][j]));
+            return e;
+        }
 		const RE::BSFixedString kNpcNode{ "NPC" };
 		const RE::BSFixedString kNpcRootNode{ "NPC Root [Root]" };
 		const std::array<RE::BSFixedString, 4> kSupportBones{ RE::BSFixedString{ "NPC L Foot [Lft ]" }, RE::BSFixedString{ "NPC R Foot [Rft ]" },
@@ -1012,7 +1037,23 @@ namespace OAA
 	void Aligner::OnActorAnimated(RE::Actor* a_actor)
 	{
 		_animCalls.fetch_add(1, std::memory_order_relaxed);
-		(void)a_actor;  // diagnostics only; the IK runs from the per-frame update
+        if(a_actor) {
+            std::scoped_lock lock(_ikLock);
+            if(auto it=_ik.find(a_actor->GetFormID());it!=_ik.end()) {
+                auto& e=it->second;
+                if(e.applied && e.calf) {
+                    const float error=DiagnosticRotationError(e.calf->local.rotate,e.calfLocal);
+                    ++e.diagAnimationSamples;
+                    if(error>1e-4f) ++e.diagAnimationChanged;
+                    const auto now=std::chrono::steady_clock::now();
+                    if(now-e.diagAnimationLog>=std::chrono::seconds(1)) {
+                        e.diagAnimationLog=now;
+                        logger::info("[OAA_IK_ANIMATION] actor={:08X} samples={} changed={} same={} deltaRotation={:.6f} requestedLocal={} applied={} kneel={} READ_ONLY_NO_IK_REAPPLY",
+                            a_actor->GetFormID(),e.diagAnimationSamples,e.diagAnimationChanged,e.diagAnimationSamples-e.diagAnimationChanged,error,Fmt(e.offsetLocal),e.applied,e.kneel);
+                    }
+                }
+            }
+        }
 	}
 
 	void Aligner::UpdateArms(ThreadState& a_state, float a_delta)
@@ -2380,6 +2421,44 @@ namespace OAA
 			}
 		}
 
+        const auto diagnosticNow=std::chrono::steady_clock::now();
+        if(diagnosticNow-a_state.diagLogAt>=std::chrono::seconds(1)) {
+            a_state.diagLogAt=diagnosticNow;
+            logger::info("[OAA_DIAG] build=0.11.0-diag.1 thread={} node={} stageReady={} rules={} samples={} READ_ONLY",
+                a_state.threadID,a_state.nodeID,stage.ready,rels.size(),a_state.samples);
+            for(const auto& a:a_state.actors) {
+                auto actor=a.handle.get();if(!actor || !a.root || !a.npcNode) continue;
+                const auto ref=actor->GetPosition(), root=a.root->world.translate;
+                const auto nr=a.root->GetObjectByName(kNpcRootNode);
+                const auto pelvis=a.root->GetObjectByName(kPelvis);
+                const auto skeleton=nr?nr->world.translate:root;
+                const auto pel=pelvis?pelvis->world.translate:root;
+                RE::NiPoint3 body{};double mode=-1;
+                const bool validBody=a.isPlayer && DiagnosticBodyOrigin(body,mode);
+                logger::info("[OAA_ORIGIN] thread={} actor={:08X} player={} ref={} Actor3D={} skeletonRoot={} pelvis={} bodyValid={} lockPosition={} body={} bodyMinusRef={} bodyMinusActor3D={} solverBaseZ={:.3f} support={:.3f} grounded={} kneeling={} lying={} lowered={:.3f} solveOffset={} writtenLocal={} footRaise={:.3f} footRaiseApplied={:.3f} READ_ONLY_BODY_NOT_USED",
+                    a_state.threadID,a.formID,a.isPlayer,Fmt(ref),Fmt(root),Fmt(skeleton),Fmt(pel),validBody,mode,Fmt(body),validBody?Fmt(body-ref):"n/a",validBody?Fmt(body-root):"n/a",root.z,a.supportHeight,a.grounded,a.kneeling,a.lying,a.lowered,Fmt(a.currentWorld),Fmt(a.appliedLocal),a.footRaise,a.footRaiseApplied);
+                if(validBody) {
+                    const float ratio=std::fabs(a.RefRatio()-1.f)>=cfg.minHeightDiff?a.RefRatio():1.f;
+                    const auto errorDelta=(root-body)*(1.f-1.f/ratio);
+                    logger::info("[OAA_ORIGIN_SENSITIVITY] actor={:08X} refRatio={:.5f} effectiveRatio={:.5f} hypotheticalErrorDelta={} diagnosticOnly=true solverStillUsesActor3D=true",
+                        a.formID,a.RefRatio(),ratio,Fmt(errorDelta));
+                }
+                {
+                    std::scoped_lock lock(_ikLock);
+                    if(auto it=_ik.find(a.formID);it!=_ik.end()) {
+                        const auto& e=it->second;
+                        const float error=e.calf?DiagnosticRotationError(e.calf->local.rotate,e.calfLocal):-1.f;
+                        logger::info("[OAA_IK_FRAME] actor={:08X} requested=true applied={} kneel={} footError={:.3f} persisted={} overwritten={} afterAnimationSamples={} afterAnimationChanged={} calfPresent={} deltaRotation={:.6f} requestedLocal={}",
+                            a.formID,e.applied,e.kneel,e.footError,e.persisted,e.overwritten,e.diagAnimationSamples,e.diagAnimationChanged,e.calf!=nullptr,error,Fmt(e.offsetLocal));
+                    } else logger::info("[OAA_IK_FRAME] actor={:08X} requested=false legIK={} grounded={} kneeling={} lying={} currentZ={:.3f}",a.formID,cfg.legIK,a.grounded,a.kneeling,a.lying,a.currentWorld.z);
+                }
+                for(const auto& name:kSupportBones) {
+                    if(auto bone=a.root->GetObjectByName(name)) {
+                        logger::info("[OAA_SUPPORT] actor={:08X} bone={} world={} aboveActor3D={:.3f} aboveBody={:.3f}",a.formID,name.c_str(),Fmt(bone->world.translate),bone->world.translate.z-root.z,validBody?bone->world.translate.z-body.z:0.f);
+                    }
+                }
+            }
+        }
 		// neck before arms: hands that touch the partner's head then follow the turned head
 		UpdateNecks(a_state, a_delta);
 		UpdateArms(a_state, a_delta);
