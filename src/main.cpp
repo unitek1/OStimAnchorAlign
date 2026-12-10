@@ -179,6 +179,22 @@ namespace
 		}
 	};
 
+	struct PostAnimationHook
+	{
+		static void thunk(RE::IPostAnimationChannelUpdateFunctor* self)
+		{
+			func(self);
+			if (auto* actor = skyrim_cast<RE::Actor*>(self))
+				OAA::Aligner::Get().OnPostAnimation(actor);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+		static void Install()
+		{
+			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[9] };
+			func = vtbl.write_vfunc(0x1, thunk);
+		}
+	};
+
 	// toggles the pause hotkey (iPauseKey); the key is re-read from the INI on every press
 	class PauseKeySink : public RE::BSTEventSink<RE::InputEvent*>
 	{
@@ -267,6 +283,7 @@ namespace
 				if (REL::Module::IsVR()) {
 					if (REL::Module::get().version() == REL::Version(1, 4, 15, 0)) {
 						VRDrawHook::Install();
+						PostAnimationHook::Install();
 					} else {
 						logger::warn("VR {}: Main::Draw hook only known for 1.4.15, leg IK is off in VR", REL::Module::get().version().string());
 					}

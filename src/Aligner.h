@@ -3,6 +3,7 @@
 #include "Anchors.h"
 #include "NSTBridge.h"
 #include "Settings.h"
+#include "LegIK.h"
 #include "VRPlayerPlacement.h"
 
 namespace OAA
@@ -70,6 +71,7 @@ namespace OAA
 
 		// after an actor's animation update: bend the legs of actors we lowered
 		void OnActorAnimated(RE::Actor* a_actor);
+		void OnPostAnimation(RE::Actor* a_actor);
 
 		// Skyrim VR, Main::Draw (after the wand nodes, before rendering): bend the legs again if the
 		// pose was rewritten since Main::Update
@@ -294,7 +296,7 @@ namespace OAA
 		bool _neckLogged = false;
 		const std::vector<RE::NiPointer<RE::NiAVObject>>& HandTargets(ActorState& a_actor, const std::string& a_name);
 		bool _armLogged = false;
-		void SetIK(RE::FormID a_id, const RE::NiPoint3& a_offsetLocal, bool a_kneel);
+		void SetIK(RE::FormID a_id, const RE::NiPoint3& a_offsetLocal, bool a_kneel, const LegIK::Spread* a_spread = nullptr);
 		void ClearIK(RE::FormID a_id);
 
 		struct IKEntry
@@ -306,16 +308,22 @@ namespace OAA
 			RE::NiMatrix3 calfLocal{};
 			float footError = 0.0f;
 			float spread = 0.0f;   // outward foot shift of the last solve (re-bent with the same value)
+			LegIK::Spread request;
+			bool poseStored = false;
+			RE::NiPointer<RE::NiAVObject> poseRoot;
+			std::array<RE::NiPointer<RE::NiAVObject>, 6> bones;
+			std::array<RE::NiMatrix3, 6> original{}, wrote{};
 			uint32_t persisted = 0;
 			uint32_t overwritten = 0;
 		};
+		static bool ReleaseLegs(IKEntry& a_entry);
 		std::mutex _ikLock;
 		std::unordered_map<RE::FormID, IKEntry> _ik;
 		std::atomic<size_t> _ikCount{ 0 };
 		std::atomic<uint32_t> _animCalls{ 0 };
 		std::atomic<uint32_t> _drawCalls{ 0 }, _drawKept{ 0 }, _drawRebent{ 0 }, _drawOffMain{ 0 };
 		std::atomic<float> _drawStaleMax{ 0.0f };  // how far the foot moved when the draw hook refreshed stale world transforms
-		bool _gamePaused = false;                  // UI::GameIsPaused() this frame (stage clock stopped)
+		std::atomic<bool> _gamePaused{ false };     // also read by the animation callback
 		uint32_t _pausedFrames = 0;
 		std::atomic<int> _vrReapply{ 0 };  // [VR] iLegIKReapply in effect (read by the draw hook)
 		std::atomic<bool> _paused{ false };

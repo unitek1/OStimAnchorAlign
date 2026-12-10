@@ -108,6 +108,12 @@ is not forced back to the head. VR player arm, neck, leg, tiptoe and stand-rise 
 exclusions remain. Test without NSFW Scene Tilt for now. This is experimental;
 SE/AE behavior is unchanged and VR body/camera behavior needs in-game validation.
 
+VR NPC leg IK is now applied after the Character post-animation callback, using
+the existing offset and spread request. Main::Update still computes alignment;
+Main::Draw no longer re-applies the bend. Previously owned leg rotations are
+released on cleanup and before another pose is corrected. Player IK exclusions
+remain in place. This hook timing still needs in-game validation.
+
 ## Settings
 
 **In-game menu (optional):** with [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) installed, open its Mod Control Panel → *OStim Anchor Align*. Every option can be changed live, the pause hotkey can be bound by pressing it, and the menu language can be English, Japanese or a translation file. Changes are saved to the INI. To translate the menu, copy `SKSE/Plugins/OStimAnchorAlign/lang/_template.json`, fill in the strings and set `gameLanguage` (non-Latin scripts need the matching font option in SKSE Menu Framework).
