@@ -1786,11 +1786,11 @@ namespace OAA
 			a.formID = actor->GetFormID();
 			const auto npcRoot = root->GetObjectByName(kNpcRootNode);
 			// VR: the player's 3D root follows the headset (room-scale) while the body (VRIK) is
-			// drawn where the skeleton root is, so that is the player's base; the player is never moved
+			// drawn where the skeleton root is, so that is the player's base.
 			a.vrPlayer = a.isPlayer && REL::Module::IsVR();
 			a.base = (a.vrPlayer && npcRoot) ? npcRoot->world.translate : root->world.translate;
 			if (fresh && a.vrPlayer) {
-				logger::info("thread {} actor {:08X}: VR player, kept in place and measured from '{}' (3D root offset {})", a_state.threadID, a.formID,
+				logger::info("thread {} actor {:08X}: VR player, position alignment enabled; measured from '{}' (3D root offset {})", a_state.threadID, a.formID,
 					npcRoot ? "NPC Root [Root]" : "3D root", Fmt(a.base - root->world.translate));
 			}
 			a.height = npcRoot ? npcRoot->world.scale : npc->world.scale;
@@ -2219,7 +2219,7 @@ namespace OAA
 		const auto humans = std::ranges::count_if(a_state.actors, [](const ActorState& s) { return !s.creature; });
 		for (size_t i = 0; i < n; ++i) {
 			const auto& a = a_state.actors[i];
-			if (a.creature || a.vrPlayer) {
+			if (a.creature) {
 				mobH[i] = mobBase[i] = mobZ[i] = 0.0f;
 				continue;
 			}
@@ -2289,19 +2289,18 @@ namespace OAA
 			const bool kneelLift = cfg.LegIKOn() && cfg.kneelLift;
 			auto isKneeler = [&](size_t i) { return kneelLift && a_state.actors[i].kneeling; };
 			// actors resting on something keep their height, plus the lift out of a surface they sank into
-			auto rest = [&](size_t i) { return a_state.actors[i].creature || a_state.actors[i].vrPlayer ? 0.0f : a_state.actors[i].lift; };
+			auto rest = [&](size_t i) { return a_state.actors[i].creature ? 0.0f : a_state.actors[i].lift; };
 			for (size_t i = 0; i < n; ++i) {
-				if (a_state.actors[i].lying || a_state.actors[i].creature || a_state.actors[i].vrPlayer) {
+				if (a_state.actors[i].lying || a_state.actors[i].creature) {
 					zFix[i] = rest(i);
 				}
 			}
 			for (auto& r : rels) {
 				const bool ga = a_state.actors[r.a].grounded, gb = a_state.actors[r.b].grounded;
-				// the lifted one takes it all, unless it can't move (VR player): then the grounded
-				// partner may still go down (knees bend; going up is clamped below)
-				if (cfg.LegIKOn() && ga && !gb && !a_state.actors[r.b].vrPlayer) {
+				// The lifted actor takes the vertical correction; the grounded partner stays put.
+				if (cfg.LegIKOn() && ga && !gb) {
 					zFix[r.a] = rest(r.a);
-				} else if (cfg.LegIKOn() && gb && !ga && !a_state.actors[r.a].vrPlayer) {
+				} else if (cfg.LegIKOn() && gb && !ga) {
 					zFix[r.b] = rest(r.b);
 				}
 			}
@@ -2446,7 +2445,7 @@ namespace OAA
 		// the lift out of a surface also applies without any rule (nothing else moves the actor)
 		for (size_t i = 0; i < n; ++i) {
 			const auto& a = a_state.actors[i];
-			if (a.creature || a.vrPlayer || a.lift <= 0.0f) {
+			if (a.creature || a.lift <= 0.0f) {
 				continue;
 			}
 			if (a.lying) {

@@ -164,7 +164,7 @@ namespace OAA
 			// skeleton scale relative to the height the animation expects: the part to correct
 			float RefRatio() const { return height / sceneScale; }
 			bool isPlayer = false;
-			bool vrPlayer = false;        // the player in Skyrim VR: never moved, measured from the visible skeleton
+			bool vrPlayer = false;        // the player in Skyrim VR: measured from the visible skeleton
 			RE::NiPoint3 base{};          // world base of the actor: its 3D root, or "NPC Root" for the VR player
 			bool creature = false;        // non-human skeleton/race: never moved, the reference of the scene
 			std::string race;             // race editor ID (log)
