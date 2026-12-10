@@ -537,6 +537,7 @@ namespace OAA
 		state.timer = 0.0f;
 		state.samples = 0;
 		state.sampleLogged = false;
+		state.vrPlacementReset = true;
 		for (auto& a : state.actors) {
 			a.sampleSum = {};
 			a.groundedLatch = false;
@@ -995,6 +996,7 @@ namespace OAA
 
 	void Aligner::Restore(ActorState& a_actor)
 	{
+		a_actor.vrPlacement.Release();
 		ClearIK(a_actor.formID);
 		for (auto& arm : a_actor.arms) {
 			ReleaseArm(arm);
@@ -1723,6 +1725,15 @@ namespace OAA
 			a_state.failReason = "no actors";
 			return false;
 		}
+		if (a_state.vrPlacementReset) {
+			a_state.vrPlacementReset = false;
+			for (auto& a : a_state.actors) {
+				if (a.vrPlacement.Offset().SqrLength() > 0.0f) {
+					a.vrPlacement.Release();
+					a.currentWorld = {};
+				}
+			}
+		}
 
 		// NSFW Scene Tilt: inside its tilted stage we solve in stage space and NST owns the NPC node
 		// (our offset goes through its API). While it sets the stage up, nothing is written.
@@ -1768,6 +1779,7 @@ namespace OAA
 			const bool fresh = npc != a.npcNode.get();
 			if (fresh) {
 				// 3D was (re)loaded: start from scratch on the new skeleton
+				a.vrPlacement.Release();
 				a.npcNode.reset(npc);
 				a.boneCache.clear();
 				a.targetCache.clear();
@@ -1788,7 +1800,11 @@ namespace OAA
 			// VR: the player's 3D root follows the headset (room-scale) while the body (VRIK) is
 			// drawn where the skeleton root is, so that is the player's base.
 			a.vrPlayer = a.isPlayer && REL::Module::IsVR();
-			a.base = (a.vrPlayer && npcRoot) ? npcRoot->world.translate : root->world.translate;
+			a.placeVR = a.vrPlayer && npcRoot && !stage.ready && VRPlayerPlacement::Available();
+			if (!a.placeVR)
+				a.vrPlacement.Release();
+			const auto vrOffset = a.vrPlacement.Offset();
+			a.base = (a.vrPlayer && npcRoot) ? npcRoot->world.translate - vrOffset : root->world.translate;
 			if (fresh && a.vrPlayer) {
 				logger::info("thread {} actor {:08X}: VR player, position alignment enabled; measured from '{}' (3D root offset {})", a_state.threadID, a.formID,
 					npcRoot ? "NPC Root [Root]" : "3D root", Fmt(a.base - root->world.translate));
@@ -1818,7 +1834,7 @@ namespace OAA
 				}
 			}
 			// effect of what we wrote last frame (the bones we read were posed with it), in solve space
-			a.prevWorld = stage.VecToStage((a.parent->world.rotate * a.appliedLocal) * a.parent->world.scale);
+			a.prevWorld = stage.VecToStage((a.parent->world.rotate * a.appliedLocal) * a.parent->world.scale + vrOffset);
 			if (a.creature) {
 				// the creature is the reference of the scene: never moved, no heels, no IK
 				a.heelWorld = {};
@@ -2544,7 +2560,11 @@ namespace OAA
 			if (a.currentWorld.SqrLength() < 1e-4f) {
 				a.currentWorld = {};
 			}
-			if (stage.ready) {
+			if (a.placeVR) {
+				if (a.written)
+					Restore(a);
+				a.vrPlacement.Apply(nothing ? RE::NiPoint3{} : a.offsetWorld);
+			} else if (stage.ready) {
 				// NST owns the node: hand it our absolute share (zero releases it); never write it ourselves
 				const RE::NiPoint3 share = nothing ? RE::NiPoint3{} : writeLocal;
 				if (!LegIK::Finite(share)) {

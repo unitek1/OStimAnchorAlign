@@ -95,6 +95,19 @@ action metadata:
 - For SexLab scenes (optional): SexLab Framework 1.63 (SE 1.5.97) or 1.66 (AE), or SexLab P+ 2.x with SLSB-converted animation packs (P+ 2.16 or newer for per-position role tags; on older P+ such as 2.15 the rules come from stage tags). Keep SexLab's **"Disable Scaling"** on (on 1.66 that's the default; on 1.63 and P+ check it in the MCM) and, on 1.63/1.66, **"Even Actors Height"** off. OStim isn't needed for SexLab scenes, and either framework can be installed alone.
 - SexLab P+ refuses actors shorter than `fMinScale` in `SKSE/Plugins/SexLab.ini` (default 0.88, not in the MCM; the actor's scale times its skeleton scale). If a short character can't start scenes (Papyrus log: `Error Code: -11`), lower it, e.g. to 0.5.
 
+## VR player placement experiment
+
+This branch allows player position alignment. With VRIK build 80123+ and its
+position lock set to 2, the player's correction is added to VRIK's body anchor
+instead of the `NPC` node. Sampling removes the previous correction; stage changes
+and scene cleanup release only an anchor still owned by OAA. Framework placement
+changes become a new baseline. No settings are saved to disk.
+
+The camera keeps the framework's existing VRIK HMD tracking settings; free camera
+is not forced back to the head. VR player arm, neck, leg, tiptoe and stand-rise IK
+exclusions remain. Test without NSFW Scene Tilt for now. This is experimental;
+SE/AE behavior is unchanged and VR body/camera behavior needs in-game validation.
+
 ## Settings
 
 **In-game menu (optional):** with [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) installed, open its Mod Control Panel → *OStim Anchor Align*. Every option can be changed live, the pause hotkey can be bound by pressing it, and the menu language can be English, Japanese or a translation file. Changes are saved to the INI. To translate the menu, copy `SKSE/Plugins/OStimAnchorAlign/lang/_template.json`, fill in the strings and set `gameLanguage` (non-Latin scripts need the matching font option in SKSE Menu Framework).

@@ -3,6 +3,7 @@
 #include "Anchors.h"
 #include "NSTBridge.h"
 #include "Settings.h"
+#include "VRPlayerPlacement.h"
 
 namespace OAA
 {
@@ -87,6 +88,8 @@ namespace OAA
 			RE::NiPointer<RE::NiAVObject> upper, lower, end, finger;
 			bool resolved = false;
 			bool written = false;
+			VRPlayerPlacement vrPlacement;
+			bool placeVR = false;
 			RE::NiMatrix3 origU{}, origL{}, origE{};   // animation pose before our edit
 			RE::NiMatrix3 wroteU{}, wroteL{}, wroteE{}; // what we wrote
 			RE::NiPoint3 delta{};                       // smoothed hand correction (world)
@@ -250,6 +253,7 @@ namespace OAA
 			float timer = 0.0f;
 			uint32_t samples = 0;
 			bool sampleLogged = false;
+			bool vrPlacementReset = false;
 			float verboseTimer = 0.0f;
 			int lastOk = -1;  // -1 unknown, 0 skipped, 1 updating
 			std::string failReason;
