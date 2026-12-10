@@ -88,8 +88,6 @@ namespace OAA
 			RE::NiPointer<RE::NiAVObject> upper, lower, end, finger;
 			bool resolved = false;
 			bool written = false;
-			VRPlayerPlacement vrPlacement;
-			bool placeVR = false;
 			RE::NiMatrix3 origU{}, origL{}, origE{};   // animation pose before our edit
 			RE::NiMatrix3 wroteU{}, wroteL{}, wroteE{}; // what we wrote
 			RE::NiPoint3 delta{};                       // smoothed hand correction (world)
@@ -140,6 +138,8 @@ namespace OAA
 			RE::FormID formID = 0;
 			RE::NiPointer<RE::NiAVObject> npcNode;
 			std::unordered_map<std::string, RE::NiPointer<RE::NiAVObject>> boneCache;
+			VRPlayerPlacement vrPlacement;
+			bool placeVR = false;
 			bool written = false;
 			RE::NiPoint3 appliedLocal{};  // our share of npcNode->local.translate
 			RE::NiPoint3 lastWritten{};   // full local.translate we wrote last time
