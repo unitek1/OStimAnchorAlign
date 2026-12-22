@@ -124,7 +124,7 @@ The log is `Documents/My Games/Skyrim Special Edition/SKSE/OStimAnchorAlign.log`
 
 ## Compatibility
 
-- **PPA - Procedural Penis Animations**: tested and recommended. Anchor Align brings the hips together, and PPA does the final penis bending. Since 0.10.3, with PPA loaded, the penis is measured from its base bone, which PPA doesn't bend (`[PPA] bPenisBase`), and penis rules guessed for SexLab only use the hole PPA set or confirmed (`[PPA] bFollowTargets`).
+- **PPA - Procedural Penis Animations**: tested and recommended. Anchor Align brings the hips together, and PPA does the final penis bending. Since 0.10.3, with PPA loaded, the penis is measured from its base bone, which PPA doesn't bend (`[PPA] bPenisBase`), and penis rules guessed for SexLab only use the hole PPA set or confirmed (`[PPA] bFollowTargets`; since 0.13.12 a confirmed contact only chooses between holes the animation's tags allow).
 - **NSFW Scene Tilt** (since 0.11.0): when NST (4.0+) tilts a player scene onto a slope, Anchor Align aligns inside NST's tilted stage and hands its offset to NST through NST's Stage API, so the two no longer overwrite each other. Furniture surface probes are skipped while a scene is tilted; `bKeepFeetOnFloor` then takes the stage (the scene center's height) as the floor instead of probing (since 0.13.4). `[NST] bEnabled = 0` ignores NST's stage. Tested on AE 1.6.1170 with NST 4.0.1 (OStim standing kiss on 6.5° and 25.7° slopes, SexLab P+ 2.18.1 Billyy kissing on 25.7°). How the actors lean on steep slopes is NST's own design; whether to use NST is up to you.
 - **Open Shaders snow terrain deformation** and other mods that move the skeleton's `NPC` node: work together on SE/AE since 0.13.8 (before, actors could sink deep into snowy ground and stay there; found and tested by accher). Since 0.13.9 Anchor Align writes the `NPC` node and moves an actor to `NPC Root` only when another mod keeps rewriting its `NPC` node, so PPA still sees the correction. In VR Anchor Align always writes the `NPC` node.
 - **GT-Soft Body / CBPC / SMP physics**: tested. Physics follows the corrected pose.
@@ -147,8 +147,50 @@ The log is `Documents/My Games/Skyrim Special Edition/SKSE/OStimAnchorAlign.log`
 - Height is taken from the skeleton's overall scale. Proportion changes (e.g. longer legs at the same
   overall scale via Mu Skeleton Editor) aren't counted as a height difference, so some offset may remain.
 
+## Building
+
+You need:
+
+- Visual Studio 2022 (built with MSVC 14.44) with *Desktop development with C++*, including the C++ CMake tools (CMake and Ninja)
+- Git
+- CommonLibSSE-NG: [alandtse's fork](https://github.com/alandtse/CommonLibVR), branch `ng`, version 12.2.0 (commit `67b201b6f`); other forks or older versions may not compile
+- [vcpkg](https://github.com/microsoft/vcpkg): a full clone (not `--depth 1`); the library versions are pinned in `vcpkg.json`
+
+Open *x64 Native Tools Command Prompt for VS 2022* and run (change `Community` if you have another edition):
+
+```bat
+mkdir C:\skse
+cd /d C:\skse
+
+git clone https://github.com/microsoft/vcpkg.git
+call vcpkg\bootstrap-vcpkg.bat
+
+git clone -b ng https://github.com/alandtse/CommonLibVR.git
+git -C CommonLibVR checkout 67b201b6fe45241ac5c1e4630ecf847523775b66
+git -C CommonLibVR submodule update --init --recursive
+
+git clone https://github.com/BluishCat/OStimAnchorAlign.git
+
+set VCPKG_ROOT=C:\skse\vcpkg
+set COMMONLIB_SSE_FOLDER=C:\skse\CommonLibVR
+set VCPKG_VISUAL_STUDIO_PATH=C:\Program Files\Microsoft Visual Studio\2022\Community
+set PATH=%VCPKG_VISUAL_STUDIO_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;%VCPKG_VISUAL_STUDIO_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;%PATH%
+
+cd OStimAnchorAlign
+cmake --preset release
+cmake --build build/release
+```
+
+The result is `build\release\OStimAnchorAlign.dll`. To test it, replace the DLL (and the `.pdb`) in the installed mod.
+
+- The `set` lines only last for that window. Run them after opening the VS prompt, because it sets its own `VCPKG_ROOT`.
+- With a newer Visual Studio installed too, vcpkg may pick it and fail on fmt; `VCPKG_VISUAL_STUDIO_PATH` prevents that.
+- After a failed attempt, delete the `build` folder before running cmake again.
+
 ## Changelog
 
+- **0.13.12**: fix: with PPA (Penetration Physics), a SexLab / SexLab P+ stage could get no height correction ("0 rules" in the log): when PPA detected contact with a hole that the animation's tags don't include, the stage's only penis rule was dropped. A contact PPA detects by itself now only chooses between holes the tags allow; a target set in PPA (its menu or tags) still decides. The "candidates in use" log line now says why a rule was not used. Reported by Unitek1.
+- **0.13.11**: fix: when a stage was announced but its animation didn't start (OStim, entering a scene right after a menu hub: the actors keep standing apart), the idle pose was measured, so an actor was lowered while standing apart and the wrong offset stayed after the animation started. Now nothing is corrected while the parts that should touch are far apart (`[General] fApartDistance`, default 40, 0 = off), and the stage is measured once the actors have come together. Creature scenes are not affected.
 - **0.13.10**: fix: creature scenes were skipped with "actor 0 has no 'NPC' node" when the creature's skeleton has no `NPC` node (vanilla, More Nasty Critters and OCreatures falmer/wolf/dog skeletons; there `NPC Root [Root]` hangs under `_` or `Canine_`). Anchor Align now uses the parent of `NPC Root [Root]` in that case. Reported by Unitek1.
 - **0.13.9**: fix: since 0.13.8, PPA (Penetration Physics) could miss the hole: 0.13.8 wrote the height correction into `NPC Root`, which the animation overwrites every frame, so PPA read the skeleton before the correction. The correction goes into the `NPC` node again (as up to 0.13.7), so PPA and other mods that read the skeleton see the aligned pose. Only when another mod keeps rewriting an actor's `NPC` node (5 frames in a row, e.g. Open Shaders' snow terrain deformation) does that actor switch to `NPC Root`, so the 0.13.8 sinking fix stays (SE/AE; VR always uses the `NPC` node). New `[Debug] iWriteNode` (0 auto, 1 `NPC` node, 2 `NPC Root`). Reported by merrorlagi.
 - **0.13.8**: fixes actors sinking deep into outdoor ground (and staying there after the scene) when another mod also moves the skeleton's `NPC` node, such as Open Shaders' snow terrain deformation, which lowers characters into the snow. Both mods took the other's change as their own starting point every frame, so the offsets piled up. On SE/AE the correction is now written to `NPC Root` instead, which no other mod edits (VR unchanged). A warning is logged if the `NPC` node ever ends up far from the actor, and the verbose log shows the skeleton's node positions. Reported and tested by accher.

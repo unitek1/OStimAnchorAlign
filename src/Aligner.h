@@ -343,6 +343,7 @@ namespace OAA
 			int lastOk = -1;  // -1 unknown, 0 skipped, 1 updating
 			std::string failReason;
 			std::string picked;  // candidate rules in use (SexLab tags), for the log
+			std::string pickNotes;  // why candidates were dropped / PPA contacts that were ignored, for the log
 			int32_t carryLogged = -1;
 			std::string carryPairs;
 			int32_t carryCarrier = -1, carryCarried = -1;  // carry fallback active this frame: the carrier's hands hold the carried body (arm IK)  // carry fallback: carrier arm bone -> nearest carried bone (log)  // carry fallback last logged: carried * 8 + carrier, -1 = off
@@ -354,6 +355,7 @@ namespace OAA
 			RE::ObjectRefHandle furniture;
 			uint32_t probeFrame = 0;
 			int remeasured = 0;
+			bool apart = false;  // the stage's contacts are all far apart (idle pose, animation not playing yet): no correction, not measured
 			int resampled = 0;   // stage samples restarted because a class / lift changed while sampling  // stage measurements restarted because a latched class was a transition pose
 			// NSFW Scene Tilt: stage of this frame (stage.ready = solve in stage space, NST owns the NPC node)
 			NST::Frame stage;
@@ -396,7 +398,7 @@ namespace OAA
 		bool UpdateThread(ThreadState& a_state, float a_delta);
 		bool UpdateStage(ThreadState& a_state);  // NSFW Scene Tilt's stage for this frame; false = wait
 		static RE::NiAVObject* FindBone(ActorState& a_actor, const std::string& a_anchor, const Anchors& a_anchors);
-		static bool PPAAllows(const Constraint& a_c, const ActorState& a_A, const ActorState& a_B);
+		static bool PPAAllows(const ThreadState& a_state, const Constraint& a_c, std::string& a_note);
 		static inline std::atomic<bool> s_penisBase{ true };  // [PPA] bPenisBase (read by FindBone)
 		void LogActor(const ThreadState& a_state, size_t a_index, RE::Actor* a_actor, RE::NiAVObject* a_root, const ActorState& a_s);
 		static bool IsCreature(RE::Actor* a_actor, const Anchors& a_anchors, std::string& a_race);

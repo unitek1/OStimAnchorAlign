@@ -76,7 +76,7 @@
 
 ## 互換性
 
-- **PPA - Procedural Penis Animations**：テスト済みで、併用をおすすめします。このMODが腰同士を近づけ、PPAが最後に陰茎を曲げて合わせます。0.10.3からは、PPAが入っているとき、陰茎の位置をPPAが曲げない根元のボーンで測り（`[PPA] bPenisBase`）、SexLabで推測した陰茎のルールはPPAが指定または確認した穴だけを使います（`[PPA] bFollowTargets`）。
+- **PPA - Procedural Penis Animations**：テスト済みで、併用をおすすめします。このMODが腰同士を近づけ、PPAが最後に陰茎を曲げて合わせます。0.10.3からは、PPAが入っているとき、陰茎の位置をPPAが曲げない根元のボーンで測り（`[PPA] bPenisBase`）、SexLabで推測した陰茎のルールはPPAが指定または確認した穴だけを使います（`[PPA] bFollowTargets`。0.13.12から、PPAが確認した接触は、アニメのタグが許す穴の中から選ぶときだけ使います）。
 - **NSFW Scene Tilt**（0.11.0から）：NST（4.0以降）がプレイヤーのシーンを斜面に合わせて傾けたとき、このMODはNSTの傾いたステージの中で補正を計算し、補正量はNSTのStage APIを通してNSTに渡します。両者が互いの補正を上書きし合うことはなくなります。傾いている間は家具の面の判定を行いません。`bKeepFeetOnFloor` は床を測る代わりに、ステージ（シーンの中心の高さ）を床として扱います（0.13.4から）。`[NST] bEnabled = 0` でNSTのステージを無視します。AE 1.6.1170 と NST 4.0.1 で確認済み（OStim の立ちキス、6.5° と 25.7° の斜面。SexLab P+ 2.18.1 の Billyy のキス、25.7°）。急な斜面で体ごと傾く見た目はNST側の仕様なので、NSTを使うかどうかはお好みで選んでください。
 - **Open Shadersの雪の地形変形**など、スケルトンの`NPC`ノードを動かすMOD：SE/AEでは0.13.8から併用できます（以前は雪の地面にアクターが深く沈み、そのまま残ることがありました。accherさんが発見・テスト）。0.13.9からは`NPC`ノードに書き、別のMODがそのアクターの`NPC`ノードを書き換え続けるときだけ`NPC Root`に切り替えるので、PPAも補正後の姿勢を読めます。VRでは常に`NPC`ノードに書き込みます。
 - **GT-Soft Body / CBPC / SMP の物理**：テスト済みです。物理は補正後のポーズについていきます。
@@ -96,8 +96,50 @@
   その手動調整をリセットするか、`fStrength` を下げてください。
 - 身長はスケルトン全体の大きさから求めています。Mu Skeleton Editor などで、全体の大きさはそのままで足だけ長くするような比率の変更は、身長差として扱われないため、ずれが残ることがあります。
 
+## ビルド方法
+
+必要なもの：
+
+- Visual Studio 2022（MSVC 14.44でビルド）と「C++によるデスクトップ開発」。C++ CMakeツール（CMakeとNinja）を含む
+- Git
+- CommonLibSSE-NG：[alandtseさんのフォーク](https://github.com/alandtse/CommonLibVR)、`ng` ブランチ、12.2.0（コミット `67b201b6f`）。別のフォークや古い版ではコンパイルできない可能性があります
+- [vcpkg](https://github.com/microsoft/vcpkg)：完全なクローン（`--depth 1` は不可）。ライブラリの版は `vcpkg.json` で固定しています
+
+「x64 Native Tools Command Prompt for VS 2022」を開いて実行します（別エディションの場合は `Community` を変更）：
+
+```bat
+mkdir C:\skse
+cd /d C:\skse
+
+git clone https://github.com/microsoft/vcpkg.git
+call vcpkg\bootstrap-vcpkg.bat
+
+git clone -b ng https://github.com/alandtse/CommonLibVR.git
+git -C CommonLibVR checkout 67b201b6fe45241ac5c1e4630ecf847523775b66
+git -C CommonLibVR submodule update --init --recursive
+
+git clone https://github.com/BluishCat/OStimAnchorAlign.git
+
+set VCPKG_ROOT=C:\skse\vcpkg
+set COMMONLIB_SSE_FOLDER=C:\skse\CommonLibVR
+set VCPKG_VISUAL_STUDIO_PATH=C:\Program Files\Microsoft Visual Studio\2022\Community
+set PATH=%VCPKG_VISUAL_STUDIO_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;%VCPKG_VISUAL_STUDIO_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;%PATH%
+
+cd OStimAnchorAlign
+cmake --preset release
+cmake --build build/release
+```
+
+`build\release\OStimAnchorAlign.dll` ができます。試すときは、導入済みMODのDLL（と `.pdb`）を差し替えてください。
+
+- `set` の行はそのウィンドウでだけ有効です。VSのプロンプトが独自の `VCPKG_ROOT` を設定するため、開いた後に実行してください。
+- より新しいVisual Studioもあると、vcpkgがそちらを選んでfmtで失敗することがあります。`VCPKG_VISUAL_STUDIO_PATH` で防げます。
+- 失敗した後は、`build` フォルダを消してからcmakeを再実行してください。
+
 ## 更新履歴
 
+- **0.13.12**：修正：PPA（Penetration Physics）があると、SexLab / SexLab P+のステージで身長差の補正がまったく入らないことがありました（ログでは「0 rules」）。アニメのタグにない穴との接触をPPAが検出すると、そのステージで唯一のペニスのルールを捨てていたためです。PPAが自動で検出した接触は、タグが許す穴の中から選ぶときだけ使うようにしました。PPAのメニューやタグで指定した穴は、これまでどおり優先します。ログの「candidates in use」の行に、ルールを使わなかった理由も出るようにしました。Unitek1さんの報告。
+- **0.13.11**：修正：ステージが切り替わってもアニメが始まらず、二人が離れて立ったままのとき（OStimでメニュー用シーンからすぐ次のシーンに入った場合など）、待機ポーズを測ってしまい、離れて立っている間に体が下がり、アニメが始まった後もずれた補正が残っていました。接触するはずの部位が大きく離れている間は補正せず（`[General] fApartDistance`、既定40、0でオフ）、近づいてから測るようにしました。クリーチャーのシーンは対象外です。
 - **0.13.10**：修正：クリーチャーのスケルトンに`NPC`ノードが無いと（バニラ、More Nasty Critters、OCreaturesのファルメル・オオカミ・犬のスケルトン。`NPC Root [Root]`の親が`_`や`Canine_`）、「actor 0 has no 'NPC' node」でシーンが補正されませんでした。その場合は`NPC Root [Root]`の親ノードを使うようにしました。Unitek1さんの報告。
 - **0.13.9**：修正：0.13.8から、PPA（Penetration Physics）の挿入が外れることがありました。0.13.8は身長差の補正を、アニメが毎フレーム上書きする`NPC Root`に書いていたため、PPAが補正前のスケルトンを読んでいました。補正を0.13.7までと同じ`NPC`ノードに戻したので、PPAなどスケルトンを読むMODが補正後の姿勢を見られます。別のMODがアクターの`NPC`ノードを書き換え続けるとき（5フレーム連続。Open Shadersの雪の地形変形など）だけ、そのアクターを`NPC Root`に切り替えるので、0.13.8の沈み込み修正はそのまま残ります（SE/AE。VRは常に`NPC`ノード）。`[Debug] iWriteNode` を追加（0 自動、1 `NPC`ノード、2 `NPC Root`）。merrorlagiさんの報告。
 - **0.13.8**：別のMODもスケルトンの`NPC`ノードを動かしているとき（キャラクターを雪に沈める、Open Shadersの雪の地形変形など）、屋外でアクターが地面に深く沈み、シーン後もそのまま残る問題を修正しました。両方のMODが毎フレーム相手の変更を自分の基準に取り込んでいたため、補正が積み重なっていました。SE/AEでは、補正を他のMODが触らない`NPC Root`に書くようにしました（VRは変更なし）。`NPC`ノードがアクターから大きく離れたときはログに警告を出し、詳しいログにはスケルトンのノードの位置も出します。accherさんの報告・テスト。
