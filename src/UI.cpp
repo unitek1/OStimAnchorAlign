@@ -308,7 +308,7 @@ namespace OAA::UI
 								   T("offset (side / up)", "補正（横／上下）"), std::sqrt(a.offset.x * a.offset.x + a.offset.y * a.offset.y), a.offset.z)
 								   .c_str());
 					if (a.creature) {
-						TextDisabled("%s", T("(creatures are never moved)", "（クリーチャーは動かしません）"));
+						TextDisabled("%s", T("(fixed creature)", "（クリーチャーは動かしません）"));
 					} else {
 						// one labelled row per thing the override decides: the body (who moves), the hands (arm IK)
 						Indent();
@@ -533,7 +533,7 @@ namespace OAA::UI
 				{ { "Realtime (every frame)", "毎フレーム追従" }, { "Per stage (steady)", "ステージごとに固定（安定）" } });
 			EnumCombo("Who moves", "動かす側", "movemode", &g_cfg.moveMode,
 				{ { "Split between all", "全員で分担" }, { "Shorter actors", "背の低い側" }, { "Taller actors", "背の高い側" }, { "NPCs only", "NPCだけ" } });
-			Help("Mainly decides the sideways part. Up and down follow the poses: lying actors and creatures are never moved, standing actors only go down (bending the knees), and when one actor is on the floor and the other isn't, the one off the floor takes it all. To choose the actor yourself, use the page \"2. Running scenes\" during the scene.",
+			Help("Mainly decides the sideways part. Up and down follow the poses: lying actors and fixed creatures keep their height, standing actors only go down (bending the knees), and when one actor is on the floor and the other isn't, the one off the floor takes it all. To choose the actor yourself, use the page \"2. Running scenes\" during the scene.",
 				"主に横方向の分担を決めます。上下は姿勢で決まります。寝ている人とクリーチャーは動かさず、立っている人は下にだけ動き（膝を曲げる）、片方が床にいてもう片方が浮いているときは浮いている側が全部動きます。動かす人を自分で選ぶには、シーン中に「2. 実行中のシーン」ページを使ってください。");
 			Slider("Strength", "補正の強さ", "strength", &g_cfg.strength, 0.0f, 2.0f);
 			Slider("Max offset", "移動の上限", "maxoffset", &g_cfg.maxOffset, 0.0f, 100.0f, "%.0f");
@@ -559,7 +559,7 @@ namespace OAA::UI
 				"多くの立ちシーンでOStimがヒールの持ち上げを外すため、靴が床に埋まります。立っている間はその持ち上げを戻します。");
 			EndDisabled();
 			Check("Align creature scenes", "クリーチャーとのシーンも補正する", "creatures", &g_cfg.creatures);
-			Help("The creature is never moved or bent; only the human actors adapt to it (body, legs, hands). Off = creature scenes are left alone.",
+			Help("Compatible bipeds can share the correction when experimental IK is enabled. Off = creature scenes are left alone.",
 				"クリーチャー側は動かさず、曲げもしません。人間側だけをクリーチャーに合わせます（体・脚・手）。オフにすると、クリーチャーとのシーンは何もしません。");
 			Check("Align furniture scenes", "家具のシーンも補正する", "furniture", &g_cfg.furniture);
 			Help("OStim scenes on beds, chairs, benches, tables and walls. Per furniture type settings are in anchors.json (\"furniture\").",
@@ -692,6 +692,11 @@ namespace OAA::UI
 
 			if (Section("Creatures", "クリーチャー", "seccreature", g_cfg.creatures)) {
 				BeginDisabled(!g_cfg.creatures);
+				if (Checkbox("Experimental biped IK (next scene)", &g_cfg.bipedIK))
+					Changed();
+				Slider("Biped contact distance", "二足歩行の接触距離", "bipedcontact", &g_cfg.bipedContactDistance, 5.0f, 60.0f, "%.0f");
+				Slider("Biped keep distance (0 = auto)", "接触の維持距離 (0 = 自動)", "bipedkeep", &g_cfg.bipedKeepDistance, 0.0f, 100.0f, "%.0f");
+				Slider("Biped distance grace (s)", "距離超過の猶予 (秒)", "bipedgrace", &g_cfg.bipedGraceSeconds, 0.0f, 2.0f, "%.2f");
 				int hm = g_cfg.creatureHeight;
 				const char* items[] = { T("Animation reference (1.0)", "アニメの基準（1.0）"), T("Measured skeleton scale", "スケルトンの実際の大きさ") };
 				if (Combo(L("Creature height", "クリーチャーの大きさ", "crheight").c_str(), &hm, items, 2)) {
