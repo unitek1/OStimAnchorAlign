@@ -319,7 +319,7 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse, { .log = true, .logLevel = spdlog::level::info, .trampoline = true, .trampolineSize = 64 });
-	logger::info("{} {} loading (Biped IK Test13 automatic)", SKSE::GetPluginName(), SKSE::GetPluginVersion().string());
+	logger::info("{} {} loading", SKSE::GetPluginName(), SKSE::GetPluginVersion().string());
 	OAA::Environment::SetSKSEVersion(a_skse->SKSEVersion());
 
 	const auto messaging = SKSE::GetMessagingInterface();

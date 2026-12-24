@@ -559,8 +559,8 @@ namespace OAA::UI
 				"多くの立ちシーンでOStimがヒールの持ち上げを外すため、靴が床に埋まります。立っている間はその持ち上げを戻します。");
 			EndDisabled();
 			Check("Align creature scenes", "クリーチャーとのシーンも補正する", "creatures", &g_cfg.creatures);
-			Help("Compatible bipeds can share the correction when experimental IK is enabled. Off = creature scenes are left alone.",
-				"クリーチャー側は動かさず、曲げもしません。人間側だけをクリーチャーに合わせます（体・脚・手）。オフにすると、クリーチャーとのシーンは何もしません。");
+			Help("Compatible bipeds can share the correction when biped IK is enabled. Off = creature scenes are left alone.",
+				"二足歩行のIKが有効な場合、対応するクリーチャーも補正されます。オフにすると、クリーチャーとのシーンは何もしません。");
 			Check("Align furniture scenes", "家具のシーンも補正する", "furniture", &g_cfg.furniture);
 			Help("OStim scenes on beds, chairs, benches, tables and walls. Per furniture type settings are in anchors.json (\"furniture\").",
 				"ベッド・椅子・ベンチ・テーブル・壁などを使うOStimのシーンです。家具の種類ごとの設定は anchors.json の \"furniture\" にあります。");
@@ -692,8 +692,7 @@ namespace OAA::UI
 
 			if (Section("Creatures", "クリーチャー", "seccreature", g_cfg.creatures)) {
 				BeginDisabled(!g_cfg.creatures);
-				if (Checkbox("Experimental biped IK (next scene)", &g_cfg.bipedIK))
-					Changed();
+				Check("Biped IK (next scene)", "二足歩行のIK（次のシーンから）", "bipedik", &g_cfg.bipedIK);
 				Slider("Biped contact distance", "二足歩行の接触距離", "bipedcontact", &g_cfg.bipedContactDistance, 5.0f, 60.0f, "%.0f");
 				Slider("Biped keep distance (0 = auto)", "接触の維持距離 (0 = 自動)", "bipedkeep", &g_cfg.bipedKeepDistance, 0.0f, 100.0f, "%.0f");
 				Slider("Biped distance grace (s)", "距離超過の猶予 (秒)", "bipedgrace", &g_cfg.bipedGraceSeconds, 0.0f, 2.0f, "%.2f");
